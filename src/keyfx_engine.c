@@ -43,6 +43,10 @@
 #endif
 
 #include "keyfx_internal.h"
+#if IS_ENABLED(CONFIG_KEYFX_VOLUME_SETUP) && IS_ENABLED(CONFIG_KORZ_MEDIA_LEARN)
+#include <korz/media.h>
+#define KEYFX_VOL_CENTRAL 1
+#endif
 
 LOG_MODULE_REGISTER(keyfx, CONFIG_ZMK_LOG_LEVEL);
 
@@ -509,7 +513,14 @@ static const struct ci_geo geo_keys[] = {CI_KEYS};
 static const struct ci_geo geo_extra[] = {CI_EXTRA_LEDS};
 
 #define CI_POSITIONS ARRAY_SIZE(geo_keys)
-#define CI_LOCAL_HALF (IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) ? CI_LEFT : CI_RIGHT)
+/* Which half's LEDs this firmware drives: set CONFIG_KEYFX_HALF (1 left, 2 right) in the
+ * shield; 0 = automatic (central = left, peripheral = right, as with a two-part keyboard). */
+#define CI_LOCAL_HALF                                                                              \
+    (CONFIG_KEYFX_HALF == 1 ? CI_LEFT                                                              \
+     : CONFIG_KEYFX_HALF == 2 ? CI_RIGHT                                                           \
+                              : (IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) ? CI_LEFT : CI_RIGHT))
+/* A dongle has no LED strip: the overlay node then has no `strip` and keyfx only computes. */
+#define CI_HAS_STRIP DT_INST_NODE_HAS_PROP(0, strip)
 #define CI_N DT_INST_PROP(0, chain_length)
 #define CI_MAX_FX 10
 
@@ -540,7 +551,11 @@ struct ov_config {
 };
 
 static const struct ov_config ov_cfg = {
+#if CI_HAS_STRIP
     .strip = DEVICE_DT_GET(DT_INST_PROP(0, strip)),
+#else
+    .strip = NULL,
+#endif
 };
 
 static K_MUTEX_DEFINE(ov_lock);
@@ -874,25 +889,29 @@ static uint16_t part_len(const struct ci_part *p, int32_t ref_dur) {
 }
 
 static void mixes_init(void) {
-    lx_min = lx_max = lx[0];
-    ly_min = ly_max = ly[0];
-    kx_min = ky_min = INT16_MAX;
-    kx_max = ky_max = INT16_MIN;
+    /* The whole keyboard's extent (both halves, keys and back LEDs), not just this half's:
+     * every half must agree on where an effect starts and ends. */
+    lx_min = ly_min = kx_min = ky_min = INT16_MAX;
+    lx_max = ly_max = kx_max = ky_max = INT16_MIN;
     for (size_t p = 0; p < CI_POSITIONS; p++) {
         kx_min = MIN(kx_min, geo_keys[p].x);
         kx_max = MAX(kx_max, geo_keys[p].x);
         ky_min = MIN(ky_min, geo_keys[p].y);
         ky_max = MAX(ky_max, geo_keys[p].y);
+        lx_min = MIN(lx_min, geo_keys[p].x);
+        lx_max = MAX(lx_max, geo_keys[p].x);
+        ly_min = MIN(ly_min, geo_keys[p].y);
+        ly_max = MAX(ly_max, geo_keys[p].y);
         if (geo_keys[p].x >= 0 && geo_keys[p].y >= 0 && geo_keys[p].x / 10 < SN_COLS &&
             geo_keys[p].y / 10 < SN_ROWS) {
             kgrid[geo_keys[p].y / 10][geo_keys[p].x / 10] = 1;
         }
     }
-    for (int i = 0; i < CI_N; i++) {
-        lx_min = MIN(lx_min, lx[i]);
-        lx_max = MAX(lx_max, lx[i]);
-        ly_min = MIN(ly_min, ly[i]);
-        ly_max = MAX(ly_max, ly[i]);
+    for (size_t i = 0; i < ARRAY_SIZE(geo_extra); i++) {
+        lx_min = MIN(lx_min, geo_extra[i].x);
+        lx_max = MAX(lx_max, geo_extra[i].x);
+        ly_min = MIN(ly_min, geo_extra[i].y);
+        ly_max = MAX(ly_max, geo_extra[i].y);
     }
     for (int m = 0; m < FX_COUNT - FX_BASE_COUNT; m++) {
         uint32_t total = 0;
@@ -1152,6 +1171,119 @@ static bool paint_leader(int64_t now) {
     return true;
 }
 
+/* ---- volume setup lights (korz-media learning mode) ----
+ * (then, to learn the host's key repeat: cyan breathing volume-up key = hold it; orange blinking
+ *  volume-down key with the row filling = tap down to 0, then press mute; twice)
+ * stage 1: key "volume down" and the lit part of the top row blink yellow, the row shrinks as
+ *          the volume is tapped down; stage 2: key "volume up" and the row breathe green and
+ *          grow as it is tapped up; stage 3: all blue for 2 s, then everything fades out.
+ * The central sends (stage, level 0..12) and every half paints the keys it owns. */
+#if IS_ENABLED(CONFIG_KEYFX_VOLUME_SETUP)
+#ifndef CI_VOLSETUP_BAR
+#define CI_VOLSETUP_BAR {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11} /* left to right */
+#endif
+#ifndef CI_VOLSETUP_UP_POS
+#define CI_VOLSETUP_UP_POS 12
+#endif
+#ifndef CI_VOLSETUP_DOWN_POS
+#define CI_VOLSETUP_DOWN_POS 24
+#endif
+#ifndef CI_VOLSETUP_DOWN_COLOR
+#define CI_VOLSETUP_DOWN_COLOR 0xFFB400
+#endif
+#ifndef CI_VOLSETUP_UP_COLOR
+#define CI_VOLSETUP_UP_COLOR 0x00FF30
+#endif
+#ifndef CI_VOLSETUP_HOLD_COLOR
+#define CI_VOLSETUP_HOLD_COLOR 0x00C8FF /* hold volume up (repeat learning) */
+#endif
+#ifndef CI_VOLSETUP_COUNT_COLOR
+#define CI_VOLSETUP_COUNT_COLOR 0xFF5000 /* tap volume down back to 0 */
+#endif
+#ifndef CI_VOLSETUP_DONE_COLOR
+#define CI_VOLSETUP_DONE_COLOR 0x0040FF
+#endif
+#define VL_BAR_N 12
+static const uint8_t vl_bar[VL_BAR_N] = CI_VOLSETUP_BAR;
+static uint8_t vl_stage, vl_level;
+static int64_t vl_stamp;
+static uint8_t vl_last_stage, vl_last_level; /* what was lit before it went out (for the fade) */
+static int64_t vl_fade_t0;
+
+static void vl_apply(uint8_t stage, uint8_t level) {
+    int64_t now = k_uptime_get();
+
+    if (stage == 0 && vl_stage != 0) {
+        vl_last_stage = vl_stage;
+        vl_last_level = vl_level;
+        vl_fade_t0 = now;
+    }
+    vl_stage = stage;
+    vl_level = MIN(level, VL_BAR_N);
+    vl_stamp = now;
+}
+
+static bool paint_volsetup(int64_t now) {
+    uint8_t stage = vl_stage, level = vl_level, factor = 255;
+    uint32_t color;
+
+#if !CI_IS_CENTRAL
+    if (stage != 0 && now - vl_stamp > 6000) { /* the central went quiet */
+        vl_apply(0, 0);
+        stage = 0;
+    }
+#endif
+    if (stage == 0) { /* fading out after "saved" (slowly) or after a cancel (quickly) */
+        int64_t dur = vl_last_stage == 3 ? 1500 : 300;
+        int64_t dt = now - vl_fade_t0;
+
+        if (!vl_last_stage || dt >= dur) {
+            vl_last_stage = 0;
+            return false;
+        }
+        stage = vl_last_stage;
+        level = vl_last_level;
+        factor = (uint8_t)(255 * (dur - dt) / dur);
+    }
+    bool hold = stage == 4 || stage == 6, count = stage == 5 || stage == 7;
+    uint8_t anim = (stage == 1 || count) ? CI_ANIM_BLINK
+                   : (stage == 2 || hold) ? CI_ANIM_BREATHE : CI_ANIM_SOLID;
+    color = stage == 1 ? CI_VOLSETUP_DOWN_COLOR
+            : stage == 2 ? CI_VOLSETUP_UP_COLOR
+            : hold ? CI_VOLSETUP_HOLD_COLOR
+            : count ? CI_VOLSETUP_COUNT_COLOR : CI_VOLSETUP_DONE_COLOR;
+    if (anim == CI_ANIM_BLINK) {
+        factor = (uint8_t)(((uint32_t)factor * anim_factor_p(anim, now, 600)) / 255);
+    } else if (anim == CI_ANIM_BREATHE) {
+        factor = (uint8_t)(((uint32_t)factor * anim_factor_p(anim, now, 2400)) / 255);
+    }
+    if (hold) {
+        level = 0; /* only the volume-up key breathes while the host is held */
+    }
+    for (uint8_t i = 0; i < VL_BAR_N && i < level; i++) {
+        int led = pos_led(vl_bar[i]);
+
+        if (led >= 0) {
+            out_frame[led] = rgb_from(color, factor, CI_BRIGHTNESS_PERCENT);
+        }
+    }
+    int led_up = pos_led(CI_VOLSETUP_UP_POS), led_dn = pos_led(CI_VOLSETUP_DOWN_POS);
+
+    if (led_dn >= 0 && (stage == 1 || stage == 3 || count)) {
+        out_frame[led_dn] = rgb_from(color, factor, CI_BRIGHTNESS_PERCENT);
+    }
+    if (led_up >= 0 && (stage == 2 || stage == 3 || hold)) {
+        out_frame[led_up] = rgb_from(color, factor, CI_BRIGHTNESS_PERCENT);
+    }
+    return true;
+}
+#else
+static bool paint_volsetup(int64_t now) {
+    ARG_UNUSED(now);
+    return false;
+}
+#endif
+
 /* ------------------------------------------------------------------------- */
 /* Frame output                                                              */
 /* ------------------------------------------------------------------------- */
@@ -1171,9 +1303,10 @@ static bool push_frame(int *rc_out) {
         animated = paint_rules(now, &any_lit);
     }
     animated |= paint_leader(now);
+    animated |= paint_volsetup(now);
     bool fx_running = paint_effects(now);
 
-    *rc_out = led_strip_update_rgb(ov_cfg.strip, out_frame, CI_N);
+    *rc_out = ov_cfg.strip ? led_strip_update_rgb(ov_cfg.strip, out_frame, CI_N) : 0;
     return animated || fx_running;
 }
 
@@ -1203,6 +1336,9 @@ static void tick_fn(struct k_work *work) {
 }
 
 static void kick(void) {
+    if (!CI_HAS_STRIP) {
+        return; /* headless (dongle): nothing to draw */
+    }
     k_work_reschedule(&tick_work, K_NO_WAIT);
 }
 
@@ -1212,6 +1348,9 @@ static int ov_update_rgb(const struct device *dev, struct led_rgb *pixels, size_
     ARG_UNUSED(dev);
     int rc = 0;
 
+    if (!CI_HAS_STRIP) {
+        return 0; /* dongle: ZMK's underglow runs here only so that its keys reach the halves */
+    }
     k_mutex_lock(&ov_lock, K_FOREVER);
     size_t n = MIN(num_pixels, (size_t)CI_N);
     memcpy(last_frame, pixels, n * sizeof(struct led_rgb));
@@ -1240,21 +1379,16 @@ static const struct led_strip_driver_api ov_api = {
 /* ------------------------------------------------------------------------- */
 
 #if !CI_IS_CENTRAL
-/* The central sends the right half's lit keys as 4-bit palette entries, 14 per message,
- * in the order the right-half keys appear in CI_KEYS. */
+/* The central sends the lit leader keys of ALL positions as 4-bit palette entries, 14 per
+ * message (block 0 = positions 0-13, block 1 = 14-27, block 2 = 28-41). Each half paints
+ * only the ones that are under its own LEDs. */
 static void ld_apply(int base, uint32_t lo24, uint32_t hi32) {
-    int r = 0;
+    for (int n = 0; n < 14; n++) {
+        int p = base + n;
 
-    for (uint8_t p = 0; p < CI_POSITIONS; p++) {
-        if (geo_keys[p].half != CI_RIGHT) {
-            continue;
-        }
-        int n = r - base;
-
-        if (n >= 0 && n < 14) {
+        if (p < (int)CI_POSITIONS) {
             ld_pal[p] = n < 6 ? (lo24 >> (4 * n)) & 0xF : (hi32 >> (4 * (n - 6))) & 0xF;
         }
-        r++;
     }
     ld_any = false;
     for (uint8_t p = 0; p < CI_POSITIONS; p++) {
@@ -1306,9 +1440,14 @@ void keyfx_engine_command(uint32_t p1, uint32_t p2) {
         hid_ind = p2 & 0xFF;
         st_held = p2 >> 8;
         kick();
-    } else if (op == KEYFX_OP_LEADER_A || op == KEYFX_OP_LEADER_B) {
-        ld_apply(op == KEYFX_OP_LEADER_B ? 14 : 0, p1 & 0xFFFFFF, p2);
+    } else if (op == KEYFX_OP_LEADER_A || op == KEYFX_OP_LEADER_B || op == KEYFX_OP_LEADER_C) {
+        ld_apply(14 * (op - KEYFX_OP_LEADER_A), p1 & 0xFFFFFF, p2);
         kick();
+#if IS_ENABLED(CONFIG_KEYFX_VOLUME_SETUP)
+    } else if (op == KEYFX_OP_VOL) {
+        vl_apply((p1 >> 8) & 0xFF, p1 & 0xFF);
+        kick();
+#endif
     } else if (op == KEYFX_OP_FX) {
         k_mutex_lock(&ov_lock, K_FOREVER);
         fx_start((p1 >> 16) & 0xFF, p1 & 0xFF, p2);
@@ -1321,7 +1460,7 @@ void keyfx_engine_command(uint32_t p1, uint32_t p2) {
 static int ov_init(const struct device *dev) {
     ARG_UNUSED(dev);
 
-    if (!device_is_ready(ov_cfg.strip)) {
+    if (CI_HAS_STRIP && !device_is_ready(ov_cfg.strip)) {
         LOG_ERR("LED strip not ready");
         return -ENODEV;
     }
@@ -1334,8 +1473,12 @@ static int ov_init(const struct device *dev) {
     return 0;
 }
 
-DEVICE_DT_INST_DEFINE(0, ov_init, NULL, NULL, NULL, POST_KERNEL, CONFIG_LED_STRIP_INIT_PRIORITY,
-                      &ov_api);
+#if CI_HAS_STRIP
+#define CI_INIT_PRIORITY CONFIG_LED_STRIP_INIT_PRIORITY
+#else
+#define CI_INIT_PRIORITY CONFIG_KERNEL_INIT_PRIORITY_DEFAULT
+#endif
+DEVICE_DT_INST_DEFINE(0, ov_init, NULL, NULL, NULL, POST_KERNEL, CI_INIT_PRIORITY, &ov_api);
 
 /* ------------------------------------------------------------------------- */
 /* Events                                                                    */
@@ -1451,12 +1594,46 @@ static void held_poll(void) {
 static void beat_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(beat_work, beat_fn);
 
+#ifdef KEYFX_VOL_CENTRAL
+static uint8_t vl_cur_stage, vl_cur_level;
+
+static void vl_send(void) {
+    keyfx_sync_send(((uint32_t)KEYFX_OP_VOL << 24) | ((uint32_t)vl_cur_stage << 8) | vl_cur_level, 0);
+}
+#endif
+
 static void beat_fn(struct k_work *work) {
     /* periodic resend heals a peripheral that reconnected or rebooted */
     check_state(true);
     ld_resend();
+#ifdef KEYFX_VOL_CENTRAL
+    if (vl_cur_stage) {
+        vl_send();
+    }
+#endif
     k_work_reschedule(&beat_work, K_SECONDS(2));
 }
+
+#ifdef KEYFX_VOL_CENTRAL
+static int on_volume(const zmk_event_t *eh) {
+    const struct korz_media_changed *ev = as_korz_media_changed(eh);
+
+    if (ev && (ev->learn != 0 || vl_cur_stage != 0)) {
+        uint8_t level = ev->learn == KORZ_MEDIA_LEARN_SAVED ? VL_BAR_N
+                                                            : (uint8_t)(((int)ev->volume * VL_BAR_N + 99) / 100);
+
+        vl_cur_stage = ev->learn;
+        vl_cur_level = level;
+        vl_apply(vl_cur_stage, vl_cur_level);
+        vl_send();
+        kick();
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(aaa_keyfx_vol, on_volume);
+ZMK_SUBSCRIPTION(aaa_keyfx_vol, korz_media_changed);
+#endif
 
 static void schedule_state_check(void) {
     k_work_schedule(&state_work, K_MSEC(10));
@@ -1737,28 +1914,20 @@ static uint32_t ld_code_at(uint8_t pos) {
 }
 
 static void ld_send(void) {
-    uint32_t nib[2] = {0, 0}; /* 14 nibbles per message: 6 in the low 24 bits, 8 in p2 */
-    uint32_t lo[2] = {0, 0}, hi[2] = {0, 0};
-    int r = 0;
+    uint32_t lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0}; /* 14 nibbles per message: 6 in the low 24 bits, 8 in p2 */
 
-    for (uint8_t p = 0; p < CI_POSITIONS; p++) {
-        if (geo_keys[p].half != CI_RIGHT) {
-            continue;
-        }
-        int bank = r / 14, n = r % 14;
+    for (uint8_t p = 0; p < CI_POSITIONS && p < 42; p++) {
+        int bank = p / 14, n = p % 14;
 
-        if (bank < 2) {
-            if (n < 6) {
-                lo[bank] |= (uint32_t)ld_pal[p] << (4 * n);
-            } else {
-                hi[bank] |= (uint32_t)ld_pal[p] << (4 * (n - 6));
-            }
+        if (n < 6) {
+            lo[bank] |= (uint32_t)ld_pal[p] << (4 * n);
+        } else {
+            hi[bank] |= (uint32_t)ld_pal[p] << (4 * (n - 6));
         }
-        r++;
     }
-    ARG_UNUSED(nib);
     keyfx_sync_send(((uint32_t)KEYFX_OP_LEADER_A << 24) | lo[0], hi[0]);
     keyfx_sync_send(((uint32_t)KEYFX_OP_LEADER_B << 24) | lo[1], hi[1]);
+    keyfx_sync_send(((uint32_t)KEYFX_OP_LEADER_C << 24) | lo[2], hi[2]);
 }
 
 static void ld_resend(void) {

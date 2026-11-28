@@ -305,6 +305,30 @@ The timeout comes from the leader behavior's `timeout-ms`, or from `CI_LEADER_TI
 
 ---
 
+## Dongle (a central without keys or LEDs)
+
+keyfx also works when the keyboard has a **dongle**: a board with no keys that is the central, while the left and right halves are both peripherals. The dongle runs the keymap and keyfx works out what to show; each half draws it on its own LEDs.
+
+What you need:
+
+1. **The dongle's overlay** has a `keyfx,led-overlay` node **without** `strip` (it has no LEDs):
+   ```dts
+   led_overlay: led_overlay {
+       compatible = "keyfx,led-overlay";
+       chain-length = <27>;   /* any number, not used */
+   };
+   ```
+   and the `kfx` behavior node, like on the halves. If your keymap has RGB keys (`&rgb_ug ...`) also set `zmk,underglow = &led_overlay;` in `chosen` and `CONFIG_ZMK_RGB_UNDERGLOW=y` on the dongle: the behavior must exist on the central for ZMK to forward the key to the halves; keyfx accepts and discards the frames.
+2. **Each half** tells keyfx which half it is, so a half that is a peripheral of a dongle still lights the right keys. In the shield's `Kconfig.defconfig`:
+   ```
+   config KEYFX_HALF
+       default 1    # left half (2 for the right half)
+   ```
+   With the value 0 (default) the central is the left half and the peripheral the right one, as in a normal two-part keyboard.
+3. Build the halves as peripherals (`-DCONFIG_ZMK_SPLIT=y -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=n`) and give the dongle `CONFIG_ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS=2`, `CONFIG_BT_MAX_CONN=7`, `CONFIG_BT_MAX_PAIRED=7` (see ZMK's dongle guide).
+
+Everything else (rules, effects, leader lights, bootloader light) works as before. Both halves now also agree on where an effect is, because the board's extent is computed from the whole geometry, not from the half that is running.
+
 ## 4. Updating
 
 Change the `revision` of `keyfx` in `west.yml` (or leave `main`) and rebuild.
@@ -333,3 +357,18 @@ When you upload a new version to GitHub, files you deleted locally stay on GitHu
 | `CONFIG_KEYFX` | y (when underglow and the overlay exist) | Turn keyfx on |
 | `CONFIG_KEYFX_ACTION_HOOK` | y (central) | Lets effects and leader lights follow real actions |
 | `CONFIG_KEYFX_CAPS_WORD_PEEK` | y | Reads Caps Word state for the Caps Word indicator |
+
+### Dongle: halves do not connect
+
+If the dongle's log repeats `Source not connected` and its scan finds no half, the halves are not advertising: flash `settings_reset` on all three boards, use `korz_left_peripheral` (not `korz_left`) on the left half, and **unplug the USB cable of each half after copying the `.uf2`** (a half left on USB may not restart into the new firmware). Remove old pairings from the computer and phone too.
+
+
+## Volume setup lights (KEYFX_VOLUME_SETUP)
+
+Follows the korz-media learning mode (hold mute 3 s). The dongle reads it and sends the lights to
+the halves, so only the dongle needs `CONFIG_KORZ_MEDIA_LEARN=y`; the halves just need this
+module. Stage 1: volume-down key and the lit part of the top row blink yellow, the row shrinks
+as the volume is tapped down. Stage 2: volume-up key and the row breathe green and grow with each
+tap. Then, for the host's key repeat: cyan breathing volume-up key = hold it for a while; orange blinking volume-down key (row fills with the taps) = tap down until 0, then press mute; this is done twice. Last: blue for 2 s, then a slow fade. Key positions and colours in
+`keyfx_config.h`: `CI_VOLSETUP_UP_POS` (12), `CI_VOLSETUP_DOWN_POS` (24), `CI_VOLSETUP_BAR`
+(positions 0..11), `CI_VOLSETUP_DOWN_COLOR`, `CI_VOLSETUP_UP_COLOR`, `CI_VOLSETUP_DONE_COLOR`.
