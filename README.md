@@ -372,3 +372,9 @@ as the volume is tapped down. Stage 2: volume-up key and the row breathe green a
 tap. Then, for the host's key repeat: cyan breathing volume-up key = hold it for a while; orange blinking volume-down key (row fills with the taps) = tap down until 0, then press mute; this is done twice. Last: blue for 2 s, then a slow fade. Key positions and colours in
 `keyfx_config.h`: `CI_VOLSETUP_UP_POS` (12), `CI_VOLSETUP_DOWN_POS` (24), `CI_VOLSETUP_BAR`
 (positions 0..11), `CI_VOLSETUP_DOWN_COLOR`, `CI_VOLSETUP_UP_COLOR`, `CI_VOLSETUP_DONE_COLOR`.
+
+## Macro recorder lights (KEYFX_MACRO_LIGHTS)
+
+Follows the korz-keys recorder. Layer, key positions (255 = none) and colors are `CI_MACRO_*`
+in the keyfx configuration (`config/keyfx_config.h`); the snippet with every setting is in the
+config repo. Nothing about the layout is stored in the keymap or in the module.
