@@ -41,4 +41,11 @@ config KEYFX_VOLUME_SETUP
 	  Key positions are set with CI_VOLSETUP_UP_POS, CI_VOLSETUP_DOWN_POS and CI_VOLSETUP_BAR in
 	  the keyfx configuration.
 
+config KEYFX_MACRO_LIGHTS
+	bool "Lights that follow the macro recorder of korz-keys"
+	default y
+	help
+	  Only the central (dongle) reads the recorder (CONFIG_KORZ_REC=y) and sends the lights to the
+	  halves. Key positions, layer and colors are CI_MACRO_* in the keyfx configuration.
+
 endif # KEYFX

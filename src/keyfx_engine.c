@@ -48,6 +48,11 @@
 #define KEYFX_VOL_CENTRAL 1
 #endif
 
+#if IS_ENABLED(CONFIG_KEYFX_MACRO_LIGHTS) && IS_ENABLED(CONFIG_KORZ_REC)
+#include <korz/rec.h>
+#define KEYFX_MAC_CENTRAL 1
+#endif
+
 LOG_MODULE_REGISTER(keyfx, CONFIG_ZMK_LOG_LEVEL);
 
 #if DT_HAS_COMPAT_STATUS_OKAY(keyfx_led_overlay)
@@ -1284,6 +1289,140 @@ static bool paint_volsetup(int64_t now) {
 }
 #endif
 
+/* ---- macro recorder lights (korz-keys recorder) ----
+ * all layers, while the recorder is armed or recording: the abort key (position 0) is solid purple
+ * and, while recording, the chosen memory key blinks white. Nothing else is lit there.
+ * only on layer CI_MACRO_LAYER: full memory keys solid blue; armed for record / delete / copy /
+ * paste they blink yellow; the paste source is solid white; delete keys red, record / save
+ * green, copy / paste cyan, the exit key white.
+ * The central sends (mode, slot, full-slot bits) and every half paints the keys it owns. */
+#if IS_ENABLED(CONFIG_KEYFX_MACRO_LIGHTS)
+#ifndef CI_MACRO_LAYER
+#define CI_MACRO_LAYER 5
+#endif
+#ifndef CI_MACRO_SLOT_POS
+#define CI_MACRO_SLOT_POS {6, 7, 8, 18, 19, 20, 30, 31, 32}
+#endif
+#ifndef CI_MACRO_ABORT_POS
+#define CI_MACRO_ABORT_POS 0
+#endif
+#ifndef CI_MACRO_EXIT_POS
+#define CI_MACRO_EXIT_POS 1
+#endif
+#ifndef CI_MACRO_REC_POS
+#define CI_MACRO_REC_POS 11
+#endif
+#ifndef CI_MACRO_SAVE_POS
+#define CI_MACRO_SAVE_POS 23
+#endif
+#ifndef CI_MACRO_COPY_POS
+#define CI_MACRO_COPY_POS 10
+#endif
+#ifndef CI_MACRO_PASTE_POS
+#define CI_MACRO_PASTE_POS 22
+#endif
+#ifndef CI_MACRO_DELALL_POS
+#define CI_MACRO_DELALL_POS 33
+#endif
+#ifndef CI_MACRO_DEL_POS
+#define CI_MACRO_DEL_POS 34
+#endif
+#ifndef CI_MACRO_ABORT_COLOR
+#define CI_MACRO_ABORT_COLOR 0xA000FF /* purple */
+#endif
+#ifndef CI_MACRO_FULL_COLOR
+#define CI_MACRO_FULL_COLOR 0x0040FF /* blue: slot holds a recording */
+#endif
+#ifndef CI_MACRO_ARMED_COLOR
+#define CI_MACRO_ARMED_COLOR 0xFFB400 /* yellow blinking: choose a slot */
+#endif
+#ifndef CI_MACRO_SELECT_COLOR
+#define CI_MACRO_SELECT_COLOR 0xFFFFFF /* white: recording slot / paste source */
+#endif
+#ifndef CI_MACRO_DEL_COLOR
+#define CI_MACRO_DEL_COLOR 0xFF0000
+#endif
+#ifndef CI_MACRO_REC_COLOR
+#define CI_MACRO_REC_COLOR 0x00FF30
+#endif
+#ifndef CI_MACRO_COPY_COLOR
+#define CI_MACRO_COPY_COLOR 0x00C8FF
+#endif
+#ifndef CI_MACRO_EXIT_COLOR
+#define CI_MACRO_EXIT_COLOR 0xFFFFFF
+#endif
+#define MC_SLOTS 9
+enum { MC_IDLE = 0, MC_REC_ARMED, MC_RECORDING, MC_DEL_ARMED, MC_COPY_ARMED, MC_PASTE_ARMED };
+static const uint8_t mc_slot_pos[MC_SLOTS] = CI_MACRO_SLOT_POS;
+static uint8_t mc_mode, mc_sel = 0xFF;
+static uint16_t mc_full;
+static int64_t mc_stamp;
+
+static void mc_apply(uint8_t mode, uint8_t sel, uint16_t full) {
+    mc_mode = mode;
+    mc_sel = sel;
+    mc_full = full;
+    mc_stamp = k_uptime_get();
+}
+
+static void mc_put(uint8_t pos, uint32_t color, uint8_t factor) {
+    int led = pos_led(pos);
+
+    if (led >= 0) {
+        out_frame[led] = rgb_from(color, factor, CI_BRIGHTNESS_PERCENT);
+    }
+}
+
+static bool paint_macro(int64_t now) {
+    bool on_layer = st_layers & BIT(CI_MACRO_LAYER);
+
+#if !CI_IS_CENTRAL
+    if ((mc_mode || mc_full) && now - mc_stamp > 6000) { /* the central went quiet */
+        mc_apply(0, 0xFF, 0);
+    }
+#endif
+    if (!on_layer && !mc_mode) {
+        return false;
+    }
+    uint8_t blink = anim_factor_p(CI_ANIM_BLINK, now, 600);
+
+    if (on_layer) {
+        bool armed = mc_mode == MC_REC_ARMED || mc_mode == MC_DEL_ARMED ||
+                     mc_mode == MC_COPY_ARMED || mc_mode == MC_PASTE_ARMED;
+
+        for (uint8_t i = 0; i < MC_SLOTS; i++) {
+            bool full = mc_full & BIT(i);
+
+            if (armed && (full || mc_mode == MC_REC_ARMED || mc_mode == MC_PASTE_ARMED)) {
+                mc_put(mc_slot_pos[i], CI_MACRO_ARMED_COLOR, blink);
+            } else if (full) {
+                mc_put(mc_slot_pos[i], CI_MACRO_FULL_COLOR, 255);
+            }
+        }
+        if (mc_mode == MC_PASTE_ARMED && mc_sel < MC_SLOTS) {
+            mc_put(mc_slot_pos[mc_sel], CI_MACRO_SELECT_COLOR, 255);
+        }
+        mc_put(CI_MACRO_REC_POS, CI_MACRO_REC_COLOR, mc_mode == MC_REC_ARMED ? blink : 255);
+        mc_put(CI_MACRO_SAVE_POS, CI_MACRO_REC_COLOR, 255);
+        mc_put(CI_MACRO_COPY_POS, CI_MACRO_COPY_COLOR, mc_mode == MC_COPY_ARMED ? blink : 255);
+        mc_put(CI_MACRO_PASTE_POS, CI_MACRO_COPY_COLOR, mc_mode == MC_PASTE_ARMED ? blink : 255);
+        mc_put(CI_MACRO_DEL_POS, CI_MACRO_DEL_COLOR, mc_mode == MC_DEL_ARMED ? blink : 255);
+        mc_put(CI_MACRO_DELALL_POS, CI_MACRO_DEL_COLOR, 255);
+        mc_put(CI_MACRO_EXIT_POS, CI_MACRO_EXIT_COLOR, 255);
+    }
+    mc_put(CI_MACRO_ABORT_POS, CI_MACRO_ABORT_COLOR, 255); /* recorder busy: every layer */
+    if (mc_mode == MC_RECORDING && mc_sel < MC_SLOTS) {
+        mc_put(mc_slot_pos[mc_sel], CI_MACRO_SELECT_COLOR, blink);
+    }
+    return true;
+}
+#else
+static bool paint_macro(int64_t now) {
+    ARG_UNUSED(now);
+    return false;
+}
+#endif
+
 /* ------------------------------------------------------------------------- */
 /* Frame output                                                              */
 /* ------------------------------------------------------------------------- */
@@ -1304,6 +1443,7 @@ static bool push_frame(int *rc_out) {
     }
     animated |= paint_leader(now);
     animated |= paint_volsetup(now);
+    animated |= paint_macro(now);
     bool fx_running = paint_effects(now);
 
     *rc_out = ov_cfg.strip ? led_strip_update_rgb(ov_cfg.strip, out_frame, CI_N) : 0;
@@ -1446,6 +1586,11 @@ void keyfx_engine_command(uint32_t p1, uint32_t p2) {
 #if IS_ENABLED(CONFIG_KEYFX_VOLUME_SETUP)
     } else if (op == KEYFX_OP_VOL) {
         vl_apply((p1 >> 8) & 0xFF, p1 & 0xFF);
+        kick();
+#endif
+#if IS_ENABLED(CONFIG_KEYFX_MACRO_LIGHTS)
+    } else if (op == KEYFX_OP_MACRO) {
+        mc_apply((p1 >> 16) & 0xFF, (p1 >> 8) & 0xFF, p2 & 0x1FF);
         kick();
 #endif
     } else if (op == KEYFX_OP_FX) {
@@ -1602,10 +1747,26 @@ static void vl_send(void) {
 }
 #endif
 
+#ifdef KEYFX_MAC_CENTRAL
+static uint8_t mc_cur_mode, mc_cur_sel = 0xFF;
+static uint16_t mc_cur_full;
+
+static void mc_send(void) {
+    keyfx_sync_send(((uint32_t)KEYFX_OP_MACRO << 24) | ((uint32_t)mc_cur_mode << 16) |
+                        ((uint32_t)mc_cur_sel << 8),
+                    mc_cur_full);
+}
+#endif
+
 static void beat_fn(struct k_work *work) {
     /* periodic resend heals a peripheral that reconnected or rebooted */
     check_state(true);
     ld_resend();
+#ifdef KEYFX_MAC_CENTRAL
+    if (mc_cur_mode || mc_cur_full) {
+        mc_send();
+    }
+#endif
 #ifdef KEYFX_VOL_CENTRAL
     if (vl_cur_stage) {
         vl_send();
@@ -1633,6 +1794,25 @@ static int on_volume(const zmk_event_t *eh) {
 
 ZMK_LISTENER(aaa_keyfx_vol, on_volume);
 ZMK_SUBSCRIPTION(aaa_keyfx_vol, korz_media_changed);
+#endif
+
+#ifdef KEYFX_MAC_CENTRAL
+static int on_macro(const zmk_event_t *eh) {
+    const struct korz_rec_changed *ev = as_korz_rec_changed(eh);
+
+    if (ev) {
+        mc_cur_mode = ev->mode;
+        mc_cur_sel = ev->sel < 0 ? 0xFF : (uint8_t)ev->sel;
+        mc_cur_full = ev->full & 0x1FF;
+        mc_apply(mc_cur_mode, mc_cur_sel, mc_cur_full);
+        mc_send();
+        kick();
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(aaa_keyfx_macro, on_macro);
+ZMK_SUBSCRIPTION(aaa_keyfx_macro, korz_rec_changed);
 #endif
 
 static void schedule_state_check(void) {

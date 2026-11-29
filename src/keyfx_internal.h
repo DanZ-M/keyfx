@@ -9,6 +9,7 @@
 #define KEYFX_OP_LEADER_B 0x04 /* central -> peripheral: leader lights, positions 14-27 */
 #define KEYFX_OP_LEADER_C 0x05 /* central -> peripheral: leader lights, positions 28-41 */
 #define KEYFX_OP_VOL   0x06 /* central -> peripheral: volume setup lights (stage, level) */
+#define KEYFX_OP_MACRO 0x07 /* central -> peripheral: macro recorder lights (mode, slot, full slots) */
 
 /* Called by the behavior driver on whichever half receives the invocation. */
 void keyfx_engine_command(uint32_t param1, uint32_t param2);
