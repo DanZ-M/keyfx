@@ -52,6 +52,10 @@
 #include <korz/rec.h>
 #define KEYFX_MAC_CENTRAL 1
 #endif
+#if IS_ENABLED(CONFIG_KEYFX_MACRO_LIGHTS) && IS_ENABLED(CONFIG_KORZ_MACRO)
+#include <korz/macro.h>
+#define KEYFX_BEAT_CENTRAL 1
+#endif
 
 LOG_MODULE_REGISTER(keyfx, CONFIG_ZMK_LOG_LEVEL);
 
@@ -1351,12 +1355,37 @@ static bool paint_volsetup(int64_t now) {
 #ifndef CI_MACRO_EXIT_COLOR
 #define CI_MACRO_EXIT_COLOR 0xFFFFFF
 #endif
+#ifndef CI_MACRO_BEATMODE_POS
+#define CI_MACRO_BEATMODE_POS 255 /* the &mbt key on the MACRO layer (255 = not lit) */
+#endif
+#ifndef CI_MACRO_BEAT_POS
+#define CI_MACRO_BEAT_POS 255 /* 255 = the position the macro module reports */
+#endif
+#ifndef CI_MACRO_BEAT_WAIT_COLOR
+#define CI_MACRO_BEAT_WAIT_COLOR 0xFFB400 /* beat key blinks while a macro waits for it */
+#endif
+#ifndef CI_MACRO_BEAT_KEY_COLOR
+#define CI_MACRO_BEAT_KEY_COLOR 0x0040FF /* &mbt key: waits for the beat key */
+#endif
+#ifndef CI_MACRO_BEAT_AUTO_COLOR
+#define CI_MACRO_BEAT_AUTO_COLOR 0xFF6000 /* &mbt key: automatic */
+#endif
 #define MC_SLOTS 9
 enum { MC_IDLE = 0, MC_REC_ARMED, MC_RECORDING, MC_DEL_ARMED, MC_COPY_ARMED, MC_PASTE_ARMED };
 static const uint8_t mc_slot_pos[MC_SLOTS] = CI_MACRO_SLOT_POS;
 static uint8_t mc_mode, mc_sel = 0xFF;
 static uint16_t mc_full;
 static int64_t mc_stamp;
+static bool bt_waiting, bt_auto;
+static uint8_t bt_pos = 255;
+static int64_t bt_stamp;
+
+static void bt_apply(bool waiting, bool automatic, uint8_t pos) {
+    bt_waiting = waiting;
+    bt_auto = automatic;
+    bt_pos = pos;
+    bt_stamp = k_uptime_get();
+}
 
 static void mc_apply(uint8_t mode, uint8_t sel, uint16_t full) {
     mc_mode = mode;
@@ -1381,10 +1410,27 @@ static bool paint_macro(int64_t now) {
         mc_apply(0, 0xFF, 0);
     }
 #endif
-    if (!on_layer && !mc_mode) {
+#if !CI_IS_CENTRAL
+    if ((bt_waiting || bt_auto) && now - bt_stamp > 6000) {
+        bt_apply(false, false, bt_pos);
+    }
+#endif
+    bool beat_lit = bt_waiting;
+
+    if (!on_layer && !mc_mode && !beat_lit) {
         return false;
     }
     uint8_t blink = anim_factor_p(CI_ANIM_BLINK, now, 600);
+
+    if (beat_lit) { /* a macro waits for the beat key: every layer */
+        uint8_t bp = CI_MACRO_BEAT_POS != 255 ? CI_MACRO_BEAT_POS : bt_pos;
+
+        mc_put(bp, CI_MACRO_BEAT_WAIT_COLOR, blink);
+    }
+    if (on_layer) { /* beat mode key: its color says which mode is on */
+        mc_put(CI_MACRO_BEATMODE_POS, bt_auto ? CI_MACRO_BEAT_AUTO_COLOR : CI_MACRO_BEAT_KEY_COLOR,
+               255);
+    }
 
     if (on_layer) {
         bool armed = mc_mode == MC_REC_ARMED || mc_mode == MC_DEL_ARMED ||
@@ -1592,6 +1638,9 @@ void keyfx_engine_command(uint32_t p1, uint32_t p2) {
     } else if (op == KEYFX_OP_MACRO) {
         mc_apply((p1 >> 16) & 0xFF, (p1 >> 8) & 0xFF, p2 & 0x1FF);
         kick();
+    } else if (op == KEYFX_OP_BEAT) {
+        bt_apply(p1 & 0x2, p1 & 0x1, (p1 >> 8) & 0xFF);
+        kick();
 #endif
     } else if (op == KEYFX_OP_FX) {
         k_mutex_lock(&ov_lock, K_FOREVER);
@@ -1758,6 +1807,34 @@ static void mc_send(void) {
 }
 #endif
 
+#ifdef KEYFX_BEAT_CENTRAL
+static bool bt_cur_waiting, bt_cur_auto;
+static uint8_t bt_cur_pos = 255;
+
+static void bt_send(void) {
+    keyfx_sync_send(((uint32_t)KEYFX_OP_BEAT << 24) | ((uint32_t)bt_cur_pos << 8) |
+                        (bt_cur_waiting ? 2 : 0) | (bt_cur_auto ? 1 : 0),
+                    0);
+}
+
+static int on_macro_beat(const zmk_event_t *eh) {
+    const struct korz_macro_changed *ev = as_korz_macro_changed(eh);
+
+    if (ev) {
+        bt_cur_waiting = ev->waiting;
+        bt_cur_auto = ev->automatic;
+        bt_cur_pos = ev->beat_pos < 0 ? 255 : (uint8_t)ev->beat_pos;
+        bt_apply(bt_cur_waiting, bt_cur_auto, bt_cur_pos);
+        bt_send();
+        kick();
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(aaa_keyfx_beat, on_macro_beat);
+ZMK_SUBSCRIPTION(aaa_keyfx_beat, korz_macro_changed);
+#endif
+
 static void beat_fn(struct k_work *work) {
     /* periodic resend heals a peripheral that reconnected or rebooted */
     check_state(true);
@@ -1765,6 +1842,11 @@ static void beat_fn(struct k_work *work) {
 #ifdef KEYFX_MAC_CENTRAL
     if (mc_cur_mode || mc_cur_full) {
         mc_send();
+    }
+#endif
+#ifdef KEYFX_BEAT_CENTRAL
+    if (bt_cur_waiting || bt_cur_auto) {
+        bt_send();
     }
 #endif
 #ifdef KEYFX_VOL_CENTRAL
