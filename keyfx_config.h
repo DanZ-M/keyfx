@@ -105,6 +105,8 @@
  *   CI_BT_CONNECTED  profile 0-4   that Bluetooth profile is selected and connected
  *   CI_BT_SEARCHING  profile 0-4   selected but not connected (advertising)
  *   CI_SPLASH_ON      0            keystroke splash mode (section 6) is on
+ *   CI_CALIPER_ON     0            the caliper bridge is on (&cal CAL_ONOFF; needs korz-caliper
+ *                                  on the dongle). Off = dark, whether or not it is connected.
  *
  *   animation   CI_ANIM_SOLID, CI_ANIM_BREATHE (slow swell), CI_ANIM_BLINK
  *   layer       CI_ALWAYS   show on every layer
@@ -162,6 +164,8 @@
 	/* holding key 37 for more than 300 ms lights keys 3 and 37 */ \
 	CI_HELD_RULE(37, 300, CI_ORANGE, CI_ANIM_BREATHE, CI_ALWAYS, 3, 37)
 	/* More examples - copy above the last rule (keep the trailing backslashes):
+	CI_RULE(CI_CALIPER_ON, 0, CI_GREEN, CI_ANIM_SOLID, CI_ALWAYS, 30) \
+		(the key with &cal CAL_ONOFF; lit while the caliper bridge is on)
 	CI_RULEX(CI_LAYER, 1, CI_RED, CI_ANIM_BREATHE, CI_ALWAYS, \
 		CI_OPTS(.color2 = CI_BLUE, .period_ms = 3000, .fade_in_ms = 400, .fade_out_ms = 600, .brightness = 40), \
 		2, 3, 4, 14, 15, 16) \

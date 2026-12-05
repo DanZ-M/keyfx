@@ -48,4 +48,11 @@ config KEYFX_MACRO_LIGHTS
 	  Only the central (dongle) reads the recorder (CONFIG_KORZ_REC=y) and sends the lights to the
 	  halves. Key positions, layer and colors are CI_MACRO_* in the keyfx configuration.
 
+config KEYFX_CALIPER_LIGHT
+	bool "Lights that follow the caliper bridge of korz-caliper (CI_CALIPER_ON)"
+	default y
+	help
+	  Only the central (dongle) reads the bridge (CONFIG_KORZ_CALIPER=y) and sends the flag to the
+	  halves. Rule: CI_RULE(CI_CALIPER_ON, 0, colour, animation, layer, key positions...).
+
 endif # KEYFX

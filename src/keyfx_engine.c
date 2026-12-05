@@ -48,6 +48,9 @@
 #define KEYFX_VOL_CENTRAL 1
 #endif
 
+#if IS_ENABLED(CONFIG_KEYFX_CALIPER_LIGHT) && IS_ENABLED(CONFIG_KORZ_CALIPER)
+#include <korz/caliper.h>
+#endif
 #if IS_ENABLED(CONFIG_KEYFX_MACRO_LIGHTS) && IS_ENABLED(CONFIG_KORZ_REC)
 #include <korz/rec.h>
 #define KEYFX_MAC_CENTRAL 1
@@ -77,6 +80,7 @@ enum ci_source {
     CI_BT_SEARCHING, /* active Bluetooth profile is <arg>, not connected */
     CI_SPLASH_ON,    /* keystroke splash mode is on                      */
     CI_HELD,         /* key <hold_pos> has been held for <hold_ms>       */
+    CI_CALIPER_ON,   /* the caliper bridge is switched on (&cal CAL_ONOFF) */
 };
 
 enum ci_anim { CI_ANIM_SOLID = 0, CI_ANIM_BREATHE, CI_ANIM_BLINK };
@@ -543,6 +547,7 @@ static const struct ci_geo geo_extra[] = {CI_EXTRA_LEDS};
 #define ST_SPLASH_ON BIT(2)
 #define ST_IND_ON BIT(3)
 #define ST_PROFILE_SHIFT 4 /* 3 bits: active Bluetooth profile */
+#define ST_CALIPER_ON BIT(7)
 
 /* ------------------------------------------------------------------------- */
 /* State                                                                     */
@@ -1062,6 +1067,8 @@ static bool rule_active(const struct ci_rule *r, int held_idx) {
         return profile == r->arg && !(st_flags & ST_BT_CONNECTED);
     case CI_SPLASH_ON:
         return st_flags & ST_SPLASH_ON;
+    case CI_CALIPER_ON:
+        return st_flags & ST_CALIPER_ON;
     case CI_HELD:
         return held_idx < 24 && (st_held & BIT(held_idx));
     default:
@@ -1729,6 +1736,12 @@ static void check_state(bool force) {
     uint8_t mods = zmk_hid_get_explicit_mods();
     uint8_t flags = st_flags & (ST_SPLASH_ON | ST_IND_ON);
 
+#if IS_ENABLED(CONFIG_KEYFX_CALIPER_LIGHT) && IS_ENABLED(CONFIG_KORZ_CALIPER)
+    if (korz_caliper_is_enabled()) {
+        flags |= ST_CALIPER_ON;
+    }
+#endif
+
     if (caps_word_active()) {
         flags |= ST_CAPS_WORD;
     }
@@ -1856,6 +1869,16 @@ static void beat_fn(struct k_work *work) {
 #endif
     k_work_reschedule(&beat_work, K_SECONDS(2));
 }
+
+#if IS_ENABLED(CONFIG_KEYFX_CALIPER_LIGHT) && IS_ENABLED(CONFIG_KORZ_CALIPER)
+static int on_caliper(const zmk_event_t *eh) {
+    k_work_reschedule(&state_work, K_NO_WAIT); /* check_state() sends the new flag to the halves */
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(aaa_keyfx_caliper, on_caliper);
+ZMK_SUBSCRIPTION(aaa_keyfx_caliper, korz_caliper_changed);
+#endif
 
 #ifdef KEYFX_VOL_CENTRAL
 static int on_volume(const zmk_event_t *eh) {
