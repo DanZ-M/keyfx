@@ -159,13 +159,14 @@
 	CI_RULE(CI_MOD, CI_MOD_SHIFT, CI_PINK, CI_ANIM_BLINK, CI_ALWAYS, 23) \
 	/* Splash mode indicator: key 11 (the toggle on the FUNC layer) */ \
 	CI_RULE(CI_SPLASH_ON, 0, CI_PINK, CI_ANIM_SOLID, 3, 11) \
+	/* Caliper bridge (&cal CAL_ONOFF, key 17 on the MACRO layer 4): green while it is on, */ \
+	/* only while the MACRO layer is the top layer, dark on every other layer */ \
+	CI_RULE(CI_CALIPER_ON, 0, CI_GREEN, CI_ANIM_SOLID, CI_ONLY(4), 17) \
 	/* Held keys: holding key 23 (no delay) lights key 11 - not key 23 itself */ \
 	CI_HELD_RULE(23, 0,   CI_CYAN,   CI_ANIM_SOLID,   CI_ALWAYS, 11) \
 	/* holding key 37 for more than 300 ms lights keys 3 and 37 */ \
 	CI_HELD_RULE(37, 300, CI_ORANGE, CI_ANIM_BREATHE, CI_ALWAYS, 3, 37)
 	/* More examples - copy above the last rule (keep the trailing backslashes):
-	CI_RULE(CI_CALIPER_ON, 0, CI_GREEN, CI_ANIM_SOLID, CI_ALWAYS, 30) \
-		(the key with &cal CAL_ONOFF; lit while the caliper bridge is on)
 	CI_RULEX(CI_LAYER, 1, CI_RED, CI_ANIM_BREATHE, CI_ALWAYS, \
 		CI_OPTS(.color2 = CI_BLUE, .period_ms = 3000, .fade_in_ms = 400, .fade_out_ms = 600, .brightness = 40), \
 		2, 3, 4, 14, 15, 16) \
