@@ -55,4 +55,11 @@ config KEYFX_CALIPER_LIGHT
 	  Only the central (dongle) reads the bridge (CONFIG_KORZ_CALIPER=y) and sends the flag to the
 	  halves. Rule: CI_RULE(CI_CALIPER_ON, 0, colour, animation, layer, key positions...).
 
+config KEYFX_BOARD_LED
+	bool "The board's own LED (blue on the nice!nano) on for a short time at power-up, then off"
+	default y
+	help
+	  Value (how long) and which LED: keyfx_led_config.h in the ZMK config folder. Nothing happens
+	  if the board has no such LED.
+
 endif # KEYFX

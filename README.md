@@ -350,6 +350,11 @@ When you upload a new version to GitHub, files you deleted locally stay on GitHu
 | Leader lights never appear | The leader label in `CI_LEADERS` must match your behavior's label, and `CONFIG_KEYFX_ACTION_HOOK` must stay on (it is by default). |
 | Compile error about a key name | Do not name variables or sequences with a single letter such as `D`; ZMK defines those as keys. |
 
+## Board LED (`KEYFX_BOARD_LED`)
+
+The board's own LED (the blue one of the nice!nano) is on for `KEYFX_BOARD_LED_ON_MS` (2 s) after power-up, then off.
+Values and the choice of LED: `config/keyfx_led_config.h` (template `keyfx_led_config.h`). Off: `CONFIG_KEYFX_BOARD_LED=n`.
+
 ## Settings (Kconfig)
 
 | Option | Default | Meaning |

@@ -5,6 +5,8 @@ if(CONFIG_KEYFX)
   # config/keyfx_config.h (the user-editable rules) lives in the ZMK config dir
   zephyr_library_include_directories(${ZMK_CONFIG})
 
+  zephyr_library_sources_ifdef(CONFIG_KEYFX_BOARD_LED src/keyfx_board_led.c)
+
   if(CONFIG_KEYFX_ACTION_HOOK)
     # Route ZMK's behavior invocations through src/keyfx_hook.c first (see that file)
     zephyr_library_sources(src/keyfx_hook.c)
